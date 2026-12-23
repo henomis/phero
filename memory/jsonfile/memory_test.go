@@ -333,3 +333,34 @@ func TestMemory_FailedSaveStoresNothing(t *testing.T) {
 		t.Fatalf("Len() = %d, want 2", got)
 	}
 }
+
+// An empty summary must not replace the messages it stands for.
+func TestMemory_EmptySummaryKeepsHistory(t *testing.T) {
+	ctx := context.Background()
+	empty := llm.Func(func(context.Context, []llm.Message, ...llm.CallOption) (*llm.Result, error) {
+		return &llm.Result{Message: &llm.Message{Role: llm.RoleAssistant}}, nil
+	})
+
+	mem, err := New(filepath.Join(t.TempDir(), "mem.json"), WithSummarization(empty, 2, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	one, two := []llm.Message{llm.UserMessage(llm.Text("m1"))}, []llm.Message{llm.UserMessage(llm.Text("m2"))}
+	if err = mem.Save(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = mem.Save(ctx, two); err == nil {
+		t.Fatal("Save with an empty summary: want an error")
+	}
+
+	got, err := mem.Retrieve(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) == 0 || got[0].TextContent() != "m1" {
+		t.Fatalf("history = %+v, want m1 kept", got)
+	}
+}

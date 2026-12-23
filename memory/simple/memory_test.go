@@ -135,3 +135,31 @@ func TestMemoryRetrieve_EvictionDropsOrphanedResults(t *testing.T) {
 		t.Fatalf("got %d messages, want tool turn b only", len(got))
 	}
 }
+
+// An empty summary must not replace the messages it stands for.
+func TestMemorySave_EmptySummaryKeepsHistory(t *testing.T) {
+	ctx := context.Background()
+	empty := llm.Func(func(context.Context, []llm.Message, ...llm.CallOption) (*llm.Result, error) {
+		return &llm.Result{Message: &llm.Message{Role: llm.RoleAssistant}}, nil
+	})
+
+	mem := New(10, WithSummarization(empty, 2, 1))
+
+	one, two := []llm.Message{llm.UserMessage(llm.Text("m1"))}, []llm.Message{llm.UserMessage(llm.Text("m2"))}
+	if err := mem.Save(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mem.Save(ctx, two); err == nil {
+		t.Fatal("Save with an empty summary: want an error")
+	}
+
+	got, err := mem.Retrieve(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) == 0 || got[0].TextContent() != "m1" {
+		t.Fatalf("history = %+v, want m1 kept", got)
+	}
+}
