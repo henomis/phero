@@ -37,6 +37,9 @@ var ErrFileTooLarge = errors.New("file too large")
 // ErrNotRegularFile is returned for a FIFO, a device or a socket: reading one can block for ever.
 var ErrNotRegularFile = errors.New("not a regular file")
 
+// ErrOffsetPastEnd is returned by read when offset skips every line of the file.
+var ErrOffsetPastEnd = errors.New("nothing to read")
+
 // ErrFileExists is returned when write is configured to disallow overwriting existing files.
 var ErrFileExists = errors.New("file already exists")
 
