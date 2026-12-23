@@ -108,13 +108,9 @@ func (r *ReadTool) read(_ context.Context, input *ReadInput) (string, error) {
 		return "", err
 	}
 
-	info, err := os.Stat(resolvedPath)
+	info, err := statRegular(resolvedPath)
 	if err != nil {
 		return "", err
-	}
-
-	if info.IsDir() {
-		return "", fmt.Errorf("%s is a directory", resolvedPath)
 	}
 
 	// The size cap guards memory for a whole-file read: a page of a larger

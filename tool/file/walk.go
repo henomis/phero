@@ -134,6 +134,10 @@ func (ig *ignorer) ignored(path string, isDir bool) bool {
 // none. A pattern with no slash but a trailing one matches at any depth; one
 // with a slash is anchored to the file's directory.
 func parseGitignore(path string) []ignoreRule {
+	if _, err := statRegular(path); err != nil {
+		return nil
+	}
+
 	data, err := os.ReadFile(path) //nolint:gosec // a .gitignore inside the searched tree
 	if err != nil {
 		return nil

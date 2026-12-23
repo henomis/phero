@@ -187,6 +187,10 @@ func (g *GrepTool) grep(_ context.Context, input *GrepInput) (*GrepOutput, error
 	out := make([]string, 0)
 
 	for _, path := range files {
+		if _, statErr := statRegular(path); statErr != nil {
+			continue
+		}
+
 		contentBytes, readErr := os.ReadFile(path) //nolint:gosec // path comes from glob results within the working dir
 		if readErr != nil || isBinary(contentBytes) {
 			continue

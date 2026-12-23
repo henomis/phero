@@ -32,6 +32,25 @@ func ResolvePath(workingDir, path string) (string, error) {
 	return resolveToolPath(workingDir, path)
 }
 
+// statRegular is os.Stat for a file about to be read: anything but a regular
+// file is an error.
+func statRegular(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s is a directory", path)
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", path, ErrNotRegularFile)
+	}
+
+	return info, nil
+}
+
 // resolveReadPath is resolveToolPath for the tools that only read: a path
 // outside the working directory is accepted when it lies inside one of
 // readRoots (see WithReadOnlyRoots).
