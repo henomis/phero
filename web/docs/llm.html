@@ -258,7 +258,9 @@ llmClient := google.New(
         API errors are wrapped in <code>*llm.ProviderError</code>, with <code>RetryAfter</code> read from Gemini's
         <code>RetryInfo</code>. Images must be inline (<code>llm.ImageBase64</code> / <code>llm.ImageFile</code>):
         the Gemini API does not fetch image URLs. When Gemini blocks a prompt, the <code>*google.NoContentError</code>
-        matches <code>llm.ErrGuardrailBlocked</code>.
+        matches <code>llm.ErrGuardrailBlocked</code>. An answer it refuses or cuts, even an empty one, is a normal result
+        whose <code>FinishReason</code> says so. Gemini has no strict mode, so tools are always offered with their
+        optional arguments optional.
       </p>
     </section>
 

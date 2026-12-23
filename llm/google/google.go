@@ -236,8 +236,10 @@ func (c *Client) modelName(version string) string {
 	return c.model
 }
 
-// candidateParts returns the parts of the first candidate, or a
-// *NoContentError when there are none (a blocked prompt or answer).
+// candidateParts returns the parts of the first candidate. There may be none
+// when its finish reason says why: it stopped, hit the output limit or was
+// refused. Any other answer without parts, such as that to a blocked prompt, is
+// a *NoContentError.
 func candidateParts(res *genai.GenerateContentResponse) ([]*genai.Part, error) {
 	if res == nil {
 		return nil, &NoContentError{}
@@ -254,10 +256,22 @@ func candidateParts(res *genai.GenerateContentResponse) ([]*genai.Part, error) {
 
 	cand := res.Candidates[0]
 	if cand.Content == nil || len(cand.Content.Parts) == 0 {
-		return nil, &NoContentError{FinishReason: string(cand.FinishReason)}
+		return nil, emptyAnswer(string(cand.FinishReason))
 	}
 
 	return cand.Content.Parts, nil
+}
+
+// emptyAnswer returns the error of an answer without parts: nil when finish
+// explains it.
+func emptyAnswer(finish string) error {
+	switch finishReasonFromGenai(finish, nil) {
+	case llm.FinishStop, llm.FinishLength, llm.FinishContentFilter:
+		return nil
+	case llm.FinishToolCalls, llm.FinishError:
+	}
+
+	return &NoContentError{FinishReason: finish}
 }
 
 // usageFromGenai maps Gemini's token counts to phero's: input excludes the
