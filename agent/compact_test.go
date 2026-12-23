@@ -1053,3 +1053,18 @@ func TestRun_RejectsKeptMessagesFromAnEmptyInput(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidCompaction", err)
 	}
 }
+
+func TestSummaryCompactor_EmptySummaryIsAnError(t *testing.T) {
+	c := agent.NewSummaryCompactor(llm.Func(func(context.Context, []llm.Message, ...llm.CallOption) (*llm.Result, error) {
+		return &llm.Result{Message: &llm.Message{Role: llm.RoleAssistant}, FinishReason: llm.FinishStop}, nil
+	}), agent.WithSummaryKeepRecent(1))
+
+	got, err := c.Compact(context.Background(), agent.CompactInput{Messages: []llm.Message{
+		llm.UserMessage(llm.Text("a")), llm.AssistantMessage([]llm.ContentPart{llm.Text("b")}), llm.UserMessage(llm.Text("c")),
+	}})
+
+	var cerr *agent.CompactionError
+	if got != nil || !errors.As(err, &cerr) {
+		t.Fatalf("Compact = %+v, %v; want a CompactionError, or the conversation is lost", got, err)
+	}
+}

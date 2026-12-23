@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/henomis/phero/v2/internal/snaplog"
+	"github.com/henomis/phero/v2/internal/summary"
 	"github.com/henomis/phero/v2/llm"
 	"github.com/henomis/phero/v2/memory"
 	"github.com/henomis/phero/v2/trace"
@@ -262,8 +263,13 @@ func (m *Memory) save(ctx context.Context, messages []llm.Message) error {
 			return err
 		}
 
+		text, err := summary.Text(summaryMsg)
+		if err != nil {
+			return err
+		}
+
 		m.messages = []llm.Message{
-			llm.SystemMessage(memory.SummarySystemMessagePrefix + summaryMsg.Message.TextContent()),
+			llm.SystemMessage(memory.SummarySystemMessagePrefix + text),
 		}
 		m.messages = append(m.messages, toAppend...)
 	}
