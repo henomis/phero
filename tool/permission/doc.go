@@ -92,7 +92,12 @@
 // open: the Asker, or the UI it waits for, may call Always, Forget or Decide,
 // and calls that need no question run meanwhile. An answer of AllowAlways allows the same subject
 // for the rest of the Policy's life, or until Forget drops it; Always lists
-// those answers. A denied call returns a *DeniedError,
+// those answers. It allows less than an allow rule for the same command: a
+// bash command line with a pipe or a coprocess is remembered as a whole, and one that
+// redirects a command's input ("sh < script", a heredoc) is asked every time,
+// also when the command without that input is remembered. The other commands
+// of a line are remembered one by one, so answers about "cd /tmp/x" and "make"
+// also allow "cd /tmp/x && make". A denied call returns a *DeniedError,
 // which the agent reports to the model as a failed tool call.
 //
 //	policy, err := permission.New(

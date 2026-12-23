@@ -125,9 +125,11 @@ type Request struct {
 	// Subjects are what an AllowAlways answer allows from then on: each
 	// command of a bash command line, or the resolved path of a file tool,
 	// once each, except those an ask rule matches, which are asked every
-	// time, and those an earlier AllowAlways answer already allows. It is nil
-	// when a command line cannot be split safely, and empty when no subject is
-	// left; AllowAlways then allows this call only.
+	// time, and those an earlier AllowAlways answer already allows. For a
+	// command line with a pipe or a coprocess it is the whole line, as Raw. It is empty when
+	// no subject is left, when a command line cannot be split safely, runs no
+	// command, or redirects a command's input; AllowAlways then allows this
+	// call only.
 	Subjects []string
 	// Reason says why the call is asked.
 	Reason Reason
@@ -419,23 +421,25 @@ func (p *Policy) Decide(tool, arguments string) (Decision, []string) {
 // DecideContext is Decide for a call made in ctx: the rules AllowForRun added
 // for ctx's run apply too.
 func (p *Policy) DecideContext(ctx context.Context, tool, arguments string) (Decision, []string) {
-	decision, subjects, _ := p.evaluate(ctx, tool, arguments)
+	decision, subjects, _, _ := p.evaluate(ctx, tool, arguments)
 
 	return decision, subjects
 }
 
 // evaluate is DecideContext, and also returns the subjects as written (see
-// subjects).
-func (p *Policy) evaluate(ctx context.Context, tool, arguments string) (Decision, []string, []string) {
+// subjects) and what AllowAlways stores for them (see alwaysKeys).
+func (p *Policy) evaluate(ctx context.Context, tool, arguments string) (_ Decision, subjects, written, keys []string) {
 	subjects, written, ambiguous := p.subjects(tool, arguments)
 	if ambiguous {
-		return Deny, subjects, written
+		return Deny, subjects, written, nil
 	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	return p.decide(tool, subjects, written, p.runRulesFor(ctx)), subjects, written
+	keys = p.alwaysKeys(tool, arguments, subjects)
+
+	return p.decide(tool, subjects, written, keys, p.runRulesFor(ctx)), subjects, written, keys
 }
 
 // reasonDeniedByRule is the DeniedError reason for a call a deny rule matches.
@@ -443,7 +447,7 @@ const reasonDeniedByRule = "denied by a rule"
 
 // check enforces the Policy on one call.
 func (p *Policy) check(ctx context.Context, tool, arguments string) error {
-	decision, subjects, written := p.evaluate(ctx, tool, arguments)
+	decision, subjects, written, keys := p.evaluate(ctx, tool, arguments)
 	raw, _, _ := p.subjectValue(tool, arguments)
 
 	// A file tool's subject is its resolved path; a command line is shown
@@ -471,9 +475,9 @@ func (p *Policy) check(ctx context.Context, tool, arguments string) error {
 	defer p.askMu.Unlock()
 
 	p.mu.Lock()
-	decision = p.decide(tool, subjects, written, p.runRulesFor(ctx))
+	decision = p.decide(tool, subjects, written, keys, p.runRulesFor(ctx))
 	reason := p.askReason(tool, subjects, written)
-	remember := p.rememberable(tool, subjects, written)
+	remember := p.rememberable(tool, subjects, written, keys)
 	p.mu.Unlock()
 
 	switch decision {
@@ -523,9 +527,9 @@ func (p *Policy) check(ctx context.Context, tool, arguments string) error {
 
 // decide combines the decisions of every subject: deny wins over ask, which
 // wins over allow. written holds the subjects as written, when they differ
-// (see subjects), and runRules the allow rules of the call's run. The caller
-// holds p.mu.
-func (p *Policy) decide(tool string, subjects, written []string, runRules []rule) Decision {
+// (see subjects), keys what AllowAlways stores for them (see alwaysKeys), and
+// runRules the allow rules of the call's run. The caller holds p.mu.
+func (p *Policy) decide(tool string, subjects, written, keys []string, runRules []rule) Decision {
 	if subjects == nil {
 		// A command line it cannot see through is asked. Its visible parts
 		// (written) are still checked against the deny rules, so
@@ -549,7 +553,9 @@ func (p *Policy) decide(tool string, subjects, written []string, runRules []rule
 			asWritten = written[i]
 		}
 
-		switch d := p.decideOne(tool, subject, asWritten, runRules); d {
+		remembered := i < len(keys) && slices.Contains(p.always[tool], keys[i])
+
+		switch d := p.decideOne(tool, subject, asWritten, remembered, runRules); d {
 		case Deny:
 			return Deny
 		case Ask:
@@ -565,8 +571,9 @@ func (p *Policy) decide(tool string, subjects, written []string, runRules []rule
 // to the subject as written, when given: a rule that names a path through a
 // symlink, with a wildcard the resolution cannot see through ("/repo/*/.env",
 // or a tool name pattern), still matches. Allow rules apply to the resolved
-// subject only, which is what the tool opens.
-func (p *Policy) decideOne(tool, subject, written string, runRules []rule) Decision {
+// subject only, which is what the tool opens. remembered says that an
+// AllowAlways answer covers the subject.
+func (p *Policy) decideOne(tool, subject, written string, remembered bool, runRules []rule) Decision {
 	matched := p.matched(tool, subject, written, runRules)
 
 	switch {
@@ -574,7 +581,7 @@ func (p *Policy) decideOne(tool, subject, written string, runRules []rule) Decis
 		return Deny
 	case matched[Ask]:
 		return Ask
-	case matched[Allow], slices.Contains(p.always[tool], subject):
+	case matched[Allow], remembered:
 		return Allow
 	default:
 		return p.fallback
@@ -597,9 +604,10 @@ func (p *Policy) matched(tool, subject, written string, runRules []rule) map[Dec
 
 // rememberable returns the subjects an AllowAlways answer stores, once each:
 // those no ask rule matches, since an ask rule wins over a stored answer, and
-// not stored already. It is nil when subjects is. The caller holds p.mu.
-func (p *Policy) rememberable(tool string, subjects, written []string) []string {
-	if subjects == nil {
+// not stored already. keys are their stored forms (see alwaysKeys); it is nil
+// when keys is. The caller holds p.mu.
+func (p *Policy) rememberable(tool string, subjects, written, keys []string) []string {
+	if keys == nil {
 		return nil
 	}
 
@@ -611,17 +619,45 @@ func (p *Policy) rememberable(tool string, subjects, written []string) []string 
 			asWritten = written[i]
 		}
 
-		if slices.Contains(out, subject) || slices.Contains(p.always[tool], subject) {
+		// Ask rules are never run rules.
+		if p.matched(tool, subject, asWritten, nil)[Ask] {
+			if keys[i] != subject {
+				return nil // the key is the whole line, which is then always asked
+			}
+
 			continue
 		}
 
-		// Ask rules are never run rules.
-		if !p.matched(tool, subject, asWritten, nil)[Ask] {
-			out = append(out, subject)
+		if !slices.Contains(out, keys[i]) && !slices.Contains(p.always[tool], keys[i]) {
+			out = append(out, keys[i])
 		}
 	}
 
 	return out
+}
+
+// alwaysKeys returns, for each of a call's subjects, what an AllowAlways
+// answer stores for it and a later call must have to be allowed by it. That is
+// the subject itself, except for a bash command line whose commands get input:
+// the whole line when it has a pipe or a coprocess, so answers about "curl url" and "sh" do
+// not add up to "curl url | sh", and nothing, nil, when input is redirected or
+// the line runs no command.
+func (p *Policy) alwaysKeys(tool, arguments string, subjects []string) []string {
+	if tool != bashTool || subjects == nil {
+		return subjects
+	}
+
+	line, _, _ := p.subjectValue(tool, arguments)
+	redirected, piped := shellInput(line)
+
+	switch {
+	case redirected, slices.Equal(subjects, []string{""}):
+		return nil
+	case piped:
+		return slices.Repeat([]string{line}, len(subjects))
+	}
+
+	return subjects
 }
 
 // askReason says why a call that decide asks is asked. The caller holds

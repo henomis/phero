@@ -21,6 +21,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+const devNull = "/dev/null"
+
 // shellOperators separate the commands of a shell command line. Longer
 // operators come first so "&&" is not read as two "&". They split a line the
 // parser rejects, to find what deny rules can still see.
@@ -60,6 +62,36 @@ func splitShell(line string) ([]string, bool) {
 	syntax.Walk(file, scan.visit)
 
 	return scan.commands, scan.safe
+}
+
+// shellInput reports whether a command line that splitShell judged feeds a
+// command from a redirection or heredoc, and whether it has a pipe or a coprocess. What such
+// a command does depends on its input: "sh" alone says nothing about
+// "sh < script" or "curl url | sh".
+func shellInput(line string) (redirected, piped bool) {
+	file, err := syntax.NewParser().Parse(strings.NewReader(line), "")
+	if err != nil {
+		return false, false
+	}
+
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.Redirect:
+			//nolint:exhaustive // the other operators give no input
+			switch n.Op {
+			case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.DplIn:
+				redirected = redirected || n.Word == nil || n.Word.Lit() != devNull
+			}
+		case *syntax.BinaryCmd:
+			piped = piped || n.Op == syntax.Pipe || n.Op == syntax.PipeAll
+		case *syntax.CoprocClause:
+			piped = true // the commands after it can write to its input
+		}
+
+		return true
+	})
+
+	return redirected, piped
 }
 
 // shellScan collects a parsed line's simple commands and whether the line
@@ -130,7 +162,7 @@ func harmlessRedirect(r *syntax.Redirect) bool {
 	case syntax.DplOut:
 		return target == "-" || (target != "" && strings.Trim(target, "0123456789") == "")
 	case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
-		return target == "/dev/null"
+		return target == devNull
 	default:
 		return false
 	}

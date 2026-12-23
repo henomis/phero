@@ -466,7 +466,12 @@ func systemPrompt(dir string) string {
 // asker returns a permission.Asker that asks in the terminal.
 func asker(lines <-chan string) permission.Asker {
 	return func(ctx context.Context, req permission.Request) (permission.Answer, error) {
-		fmt.Printf("\nallow %s: %s\n[y]es / [a]lways / [n]o: ", req.Tool, askSubject(req))
+		always := " / [a]lways"
+		if len(req.Subjects) == 0 {
+			always = "" // the policy would remember nothing
+		}
+
+		fmt.Printf("\nallow %s: %s\n[y]es%s / [n]o: ", req.Tool, askSubject(req), always)
 
 		select {
 		case line, ok := <-lines:

@@ -167,6 +167,88 @@ func TestMiddleware_AskAndAllowAlways(t *testing.T) {
 	}
 }
 
+// TestAllowAlways_CommandsWithInput checks that an answer about a command does
+// not cover the command with other input, and that allow rules still do.
+func TestAllowAlways_CommandsWithInput(t *testing.T) {
+	const heredoc = "sh <<EOF\necho hi\nEOF"
+
+	for name, tt := range map[string]struct {
+		opts  []permission.Option
+		lines []string
+		asked []string // the lines asked, in order
+		offer []string // what AllowAlways stores, for the last line asked
+	}{
+		"heredoc": {
+			lines: []string{heredoc, heredoc, "sh < /tmp/evil"},
+			asked: []string{heredoc, heredoc, "sh < /tmp/evil"},
+		},
+		"plain command first": {
+			lines: []string{"sh", "sh", "sh < /tmp/evil", "{ sh; } <<< 'rm x'"},
+			asked: []string{"sh", "sh < /tmp/evil", "{ sh; } <<< 'rm x'"},
+		},
+		"pipe from two answers": {
+			lines: []string{"curl x", "sh", "curl x && sh", "curl x | sh", "curl x | sh"},
+			asked: []string{"curl x", "sh", "curl x | sh"},
+			offer: []string{"curl x | sh"},
+		},
+		"pipe does not allow its parts": {
+			lines: []string{"curl x | sh", "sh"},
+			asked: []string{"curl x | sh", "sh"},
+			offer: []string{"sh"},
+		},
+		"coprocess": {
+			opts:  []permission.Option{permission.WithAllow("bash(echo *)")},
+			lines: []string{"sh", "coproc sh; echo 'touch /tmp/x' >&63"},
+			asked: []string{"sh", "coproc sh; echo 'touch /tmp/x' >&63"},
+			offer: []string{"coproc sh; echo 'touch /tmp/x' >&63"},
+		},
+		"pipe with an ask rule": {
+			opts:  []permission.Option{permission.WithAsk("bash(sh)")},
+			lines: []string{"curl x | sh", "curl x | sh"},
+			asked: []string{"curl x | sh", "curl x | sh"},
+		},
+		"no input": {
+			lines: []string{"ls", "ls </dev/null"},
+			asked: []string{"ls"},
+			offer: []string{"ls"},
+		},
+		"no command": {
+			lines: []string{"# nothing", "# nothing"},
+			asked: []string{"# nothing", "# nothing"},
+		},
+		"allow rules": {
+			opts:  []permission.Option{permission.WithAllow("bash(sh)", "bash(curl *)")},
+			lines: []string{heredoc, "sh < /tmp/x", "curl x | sh"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var (
+				asked []string
+				offer []string
+				runs  atomic.Int32
+			)
+
+			p := mustPolicy(t, append(tt.opts, permission.WithAsker(
+				func(_ context.Context, req permission.Request) (permission.Answer, error) {
+					asked, offer = append(asked, req.Raw), req.Subjects
+					return permission.AllowAlways, nil
+				}))...)
+			tool := newBashTool(t, &runs)
+			p.Apply(tool)
+
+			for _, line := range tt.lines {
+				if _, err := tool.Handle(context.Background(), bashArgs(line)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if !slices.Equal(asked, tt.asked) || !slices.Equal(offer, tt.offer) {
+				t.Fatalf("asked %q, offered %q; want %q, %q", asked, offer, tt.asked, tt.offer)
+			}
+		})
+	}
+}
+
 func TestMiddleware_RequestShowsTheCommandAndWhatAlwaysAllows(t *testing.T) {
 	var reqs []permission.Request
 
@@ -186,8 +268,8 @@ func TestMiddleware_RequestShowsTheCommandAndWhatAlwaysAllows(t *testing.T) {
 		}
 	}
 
-	if len(reqs) != 2 {
-		t.Fatalf("asked %d times, want 2 (make lint allowed always by the first answer)", len(reqs))
+	if len(reqs) != 3 {
+		t.Fatalf("asked %d times, want 3 (the line with a pipe is remembered as a whole)", len(reqs))
 	}
 
 	first := reqs[0]
@@ -195,11 +277,11 @@ func TestMiddleware_RequestShowsTheCommandAndWhatAlwaysAllows(t *testing.T) {
 		t.Fatalf("Raw = %q, Subject = %q; want both the command line as written", first.Raw, first.Subject)
 	}
 
-	if want := []string{"go test ./...", "tee out", "make lint"}; !slices.Equal(first.Subjects, want) {
+	if want := []string{first.Raw}; !slices.Equal(first.Subjects, want) {
 		t.Fatalf("Subjects = %q, want %q", first.Subjects, want)
 	}
 
-	if second := reqs[1]; second.Raw != "echo $(whoami)" || second.Subjects != nil {
+	if second := reqs[2]; second.Raw != "echo $(whoami)" || second.Subjects != nil {
 		t.Fatalf("unsplittable command: Raw = %q, Subjects = %q; want the command and nil", second.Raw, second.Subjects)
 	}
 }
