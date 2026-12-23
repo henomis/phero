@@ -48,7 +48,7 @@ Phero is a modern Go framework for building multi-agent AI systems. Like ants in
 
 ### Requirements
 
-- Go 1.25.5 or later
+- Go 1.26.4 or later
 - An LLM provider (OpenAI / Ollama / OpenAI-compatible endpoint, Anthropic, or Google Gemini)
 
 

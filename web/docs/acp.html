@@ -168,7 +168,8 @@ srv, err := acp.New(factory, acp.WithPermissions(
       </p>
       <p>
         This goes by the names of the built-in tools. For any other tool the kind is "other", and an argument named
-        <code>file_path</code> or <code>path</code> is taken for the file.
+        <code>file_path</code> or <code>path</code> is taken for the file. A <code>bash</code> command that exits with
+        an error or times out shows as failed, although the agent's call worked.
       </p>
     </section>
 
@@ -225,7 +226,11 @@ srv, err := acp.New(factory, acp.WithPermissions(
           raise it with <code>SetMaxIterations</code>.</li>
         <li><code>refusal</code>: the provider's content filter or a guardrail blocked the turn.</li>
       </ul>
-      <p>Any other failure is sent to the client as an error of the prompt. The session can go on.</p>
+      <p>
+        Any other failure is sent to the client as an error of the prompt. The session can go on. When the model stops
+        with an error or an unknown reason after it wrote an answer, the turn ends with <code>end_turn</code> and a note
+        that the answer may be incomplete.
+      </p>
     </section>
 
     <section>

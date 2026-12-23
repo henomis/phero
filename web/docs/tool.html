@@ -11,7 +11,7 @@
 <body>
   <nav class="navbar">
     <ul>
-      <li><a href="../index.html">ð Phero</a></li>
+      <li><a href="../index.html">🐜 Phero</a></li>
       <li><a href="index.html">Home</a></li>
       <li><a href="llm.html">LLM</a></li>
       <li><a href="agent.html">Agent</a></li>
@@ -377,8 +377,8 @@ bashTool, err := bash.New(bash.WithRunner(runner), bash.WithWorkingDirectory(rep
       </ul>
       <p>
         A command killed at its timeout is not an error: the result holds what it printed until then, followed by
-        "command timed out after …", with <code>TimedOut</code> set, so the model sees how far it got. A cancelled
-        caller context still returns the context's error.
+        "command timed out after …", with <code>TimedOut</code> set, so the model sees how far it got. A command that fails is not one either: its
+        output ends with "exit code: N", and <code>ExitCode</code> is set. A cancelled caller context still returns the context's error.
       </p>
       <p>
         On Unix, each command runs in its own process group. A timeout, a cancelled context or
