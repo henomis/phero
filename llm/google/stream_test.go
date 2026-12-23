@@ -141,6 +141,7 @@ func TestExecuteStream_BrokenOff(t *testing.T) {
 func TestEmptyAnswers(t *testing.T) {
 	for raw, want := range map[string]llm.FinishReason{
 		"STOP": llm.FinishStop, "MAX_TOKENS": llm.FinishLength, "SAFETY": llm.FinishContentFilter,
+		"LANGUAGE":                llm.FinishContentFilter,
 		"MALFORMED_FUNCTION_CALL": llm.FinishError,
 	} {
 		answer := `{"candidates":[{"finishReason":"` + raw + `"}]}`

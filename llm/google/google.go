@@ -145,6 +145,7 @@ var genaiFinishReasons = map[genai.FinishReason]llm.FinishReason{ //nolint:goche
 	genai.FinishReasonBlocklist:              llm.FinishContentFilter,
 	genai.FinishReasonProhibitedContent:      llm.FinishContentFilter,
 	genai.FinishReasonSPII:                   llm.FinishContentFilter,
+	genai.FinishReasonLanguage:               llm.FinishContentFilter,
 	genai.FinishReasonImageSafety:            llm.FinishContentFilter,
 	genai.FinishReasonImageProhibitedContent: llm.FinishContentFilter,
 	genai.FinishReasonImageRecitation:        llm.FinishContentFilter,
