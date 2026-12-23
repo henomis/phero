@@ -35,6 +35,7 @@ import (
 
 	"github.com/henomis/phero/v2/agent"
 	"github.com/henomis/phero/v2/internal/textcut"
+	"github.com/henomis/phero/v2/tool/bash"
 	"github.com/henomis/phero/v2/tool/file"
 	"github.com/henomis/phero/v2/tool/permission"
 )
@@ -138,7 +139,7 @@ func (c *connection) endCall(ctx context.Context, s *session, ev agent.Event) {
 	c.mu.Unlock()
 
 	status := sdkacp.ToolCallStatusCompleted
-	if ev.ToolError {
+	if ev.ToolError || commandFailed(ev.ToolName, ev.ToolResult) {
 		status = sdkacp.ToolCallStatusFailed
 	}
 
@@ -150,6 +151,14 @@ func (c *connection) endCall(ctx context.Context, s *session, ev agent.Event) {
 	}
 
 	c.update(ctx, s, sdkacp.UpdateToolCall(call.id, opts...))
+}
+
+// commandFailed reports whether result is that of a bash command that failed.
+// For the agent such a call worked: the tool ran the command.
+func commandFailed(tool, result string) bool {
+	var out bash.Output
+
+	return tool == toolBash && json.Unmarshal([]byte(result), &out) == nil && (out.ExitCode != 0 || out.TimedOut)
 }
 
 // closeCalls ends the calls still open at the end of a turn. Those are

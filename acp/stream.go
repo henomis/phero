@@ -90,6 +90,8 @@ func (c *connection) backup(ctx context.Context, s *session) (restore func() err
 	}, nil
 }
 
+const incompleteNote = "\n\n[This answer may be incomplete: the model stopped with an error or an unknown reason.]"
+
 func stopReason(ctx context.Context, result *agent.Result, err error) (sdkacp.StopReason, error) {
 	switch {
 	case ctx.Err() != nil:
@@ -144,6 +146,11 @@ func (c *connection) stream(ctx context.Context, s *session, text string) (*agen
 	// The client cannot run handoff targets: without text, name them.
 	if len(result.Handoffs) > 0 && strings.TrimSpace(result.TextContent()) == "" {
 		c.update(ctx, s, sdkacp.UpdateAgentMessageText(result.ReplyText()))
+	}
+
+	// Not a failed turn: a provider's unknown stop reason is a FinishError too.
+	if result.FinishReason == llm.FinishError {
+		c.update(ctx, s, sdkacp.UpdateAgentMessageText(incompleteNote))
 	}
 
 	return result, nil

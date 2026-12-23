@@ -83,7 +83,7 @@ func (c *connection) replayCalls(ctx context.Context, s *session, calls []llm.To
 
 		if i := slices.IndexFunc(results, func(r llm.Message) bool { return r.ToolCallID == tc.ID }); i >= 0 {
 			result = results[i].TextContent()
-			if !results[i].ToolError {
+			if !results[i].ToolError && !commandFailed(tc.Function.Name, result) {
 				status = sdkacp.ToolCallStatusCompleted
 			}
 

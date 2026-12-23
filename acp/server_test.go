@@ -33,6 +33,7 @@ import (
 	"github.com/henomis/phero/v2/acp"
 	"github.com/henomis/phero/v2/agent"
 	"github.com/henomis/phero/v2/llm"
+	bashtool "github.com/henomis/phero/v2/tool/bash"
 	"github.com/henomis/phero/v2/tool/permission"
 )
 
@@ -895,5 +896,48 @@ func TestOnlyProtocolIsWritten(t *testing.T) {
 
 	if err := w.out.Decode(&wireMessage{}); !errors.Is(err, io.EOF) {
 		t.Fatalf("got %v, want no more output", err)
+	}
+}
+
+func TestAnswerStoppedByAnError(t *testing.T) {
+	c := connect(t, factory(&script{results: []llm.Result{answer("half", llm.FinishError)}}))
+	c.mustPrompt(t, c.open(t), "go", sdkacp.StopReasonEndTurn)
+
+	if log := c.log(t); !strings.Contains(log, "half") || !strings.Contains(log, "may be incomplete") {
+		t.Fatalf("got:\n%s\nwant the text and a note", log)
+	}
+}
+
+// Live and replayed: a command that failed is a failed call.
+func TestFailedCommand(t *testing.T) {
+	shell, err := bashtool.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	withBash := func(a *agent.Agent) {
+		if addErr := a.AddTool(shell.Tool()); addErr != nil {
+			t.Error(addErr)
+		}
+	}
+	allow := acp.WithPermissions(permission.WithDefault(permission.Allow))
+	s := &script{results: []llm.Result{
+		calls(bash("1", "exit 3"), bash("2", "true")), answer("done", llm.FinishStop),
+	}}
+
+	c := connect(t, factory(s, withBash), allow, acp.WithStore(dir))
+	id := c.open(t)
+	c.mustPrompt(t, id, "go", sdkacp.StopReasonEndTurn)
+
+	replayed := connect(t, factory(s, withBash), allow, acp.WithStore(dir))
+	if err = replayed.load(t, id, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, log := range map[string]string{"live": c.log(t), "replayed": replayed.log(t)} {
+		if strings.Count(log, " failed ") != 1 || strings.Count(log, " completed ") != 1 {
+			t.Errorf("%s: got:\n%s\nwant one failed and one completed call", name, log)
+		}
 	}
 }
