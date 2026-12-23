@@ -273,7 +273,7 @@ func TestTruncateOutput_KeepsUTF8Whole(t *testing.T) {
 	tool := &Tool{maxOutputChars: 7}
 
 	// Each "é" is two bytes: cutting at a fixed byte would split one.
-	out, truncated := tool.truncateOutput("éééééééééé")
+	out, truncated := tool.truncateOutput("éééééééééé", 0)
 	if !truncated || !utf8.ValidString(out) {
 		t.Fatalf("out = %q, want valid UTF-8 and truncated", out)
 	}
@@ -437,6 +437,46 @@ func TestBashTool_LongOutputTruncatedOnce(t *testing.T) {
 
 		if !strings.HasSuffix(out.Output, tc.suffix) || !out.Truncated {
 			t.Errorf("%s: output %q (truncated %v), want it to end with %q", name, out.Output, out.Truncated, tc.suffix)
+		}
+	}
+}
+
+func TestRun_BackgroundChildKeepsTheOutput(t *testing.T) {
+	requireBash(t)
+
+	tool, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := tool.run(context.Background(), &Input{Command: "echo started; sleep 5 &"})
+	if err != nil || out.Output != "started\n" {
+		t.Fatalf("run = %+v, %v; want the output and no error", out, err)
+	}
+}
+
+// The writer keeps a bounded part of the output, and what the model gets is
+// the same as when it kept everything.
+func TestStreamWriter_Bounded(t *testing.T) {
+	for _, size := range []int{0, 99, 100, 101, 150, 199, 200, 201, 5000} {
+		full := strings.Repeat("aé€b", size)[:size]
+		bounded, tool := &streamWriter{maxBytes: 100}, &Tool{maxOutputChars: 100}
+
+		for rest := []byte(full); len(rest) > 0; {
+			n := min(7, len(rest))
+			_, _ = bounded.Write(rest[:n])
+			rest = rest[n:]
+		}
+
+		want, wantCut := tool.truncateOutput(full, 0)
+		got, cut := tool.truncateOutput(bounded.head.String()+bounded.tail.String(), bounded.dropped)
+
+		if got != want || cut != wantCut {
+			t.Errorf("size %d: got %q (%v), want %q (%v)", size, got, cut, want, wantCut)
+		}
+
+		if kept := bounded.head.Len() + bounded.tail.Len(); kept > 200 {
+			t.Errorf("size %d: kept %d bytes, want at most 200", size, kept)
 		}
 	}
 }

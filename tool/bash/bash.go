@@ -475,21 +475,20 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 		}
 	}
 
-	var buf bytes.Buffer
-
-	w := &streamWriter{ctx: ctx, buf: &buf, fn: t.onOutput}
+	w := &streamWriter{ctx: ctx, fn: t.onOutput, maxBytes: t.maxOutputChars}
 	cmd.Stdout, cmd.Stderr = w, w
 
 	err = cmd.Run()
-	combined := buf.Bytes()
 
 	if report != nil {
 		t.recordState(cmd, report, runCtx.Err() == nil)
 	}
 
-	out, truncated := t.truncateOutput(string(combined))
+	out, truncated := t.truncateOutput(w.head.String()+w.tail.String(), w.dropped)
 
-	if err == nil {
+	// exec.ErrWaitDelay means the command succeeded, but left a background
+	// child that holds its output open.
+	if err == nil || (errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil) {
 		return &Output{Output: out, Running: false, Truncated: truncated}, nil
 	}
 
@@ -591,7 +590,7 @@ func (t *Tool) output(_ context.Context, input *OutputInput) (*OutputOutput, err
 		incremental = strings.Join(filtered, "\n")
 	}
 
-	trimmed, truncated := t.truncateOutput(incremental)
+	trimmed, truncated := t.truncateOutput(incremental, 0)
 	if dropped > 0 {
 		trimmed = fmt.Sprintf("[... %d bytes dropped ...]\n", dropped) + trimmed
 	}
@@ -699,8 +698,9 @@ func (t *Tool) checkCommand(command string) error {
 
 // truncateOutput cuts output longer than maxOutputChars bytes to its first and
 // last halves, joined by a marker saying how many bytes were cut. The cuts
-// fall on UTF-8 character boundaries.
-func (t *Tool) truncateOutput(output string) (string, bool) {
+// fall on UTF-8 character boundaries. dropped counts the bytes already left out
+// of the middle of output (see streamWriter).
+func (t *Tool) truncateOutput(output string, dropped int) (string, bool) {
 	if t.maxOutputChars <= 0 || len(output) <= t.maxOutputChars {
 		return output, false
 	}
@@ -713,7 +713,7 @@ func (t *Tool) truncateOutput(output string) (string, bool) {
 		tail++
 	}
 
-	return output[:head] + fmt.Sprintf("\n[... %d bytes truncated ...]\n", tail-head) + output[tail:], true
+	return output[:head] + fmt.Sprintf("\n[... %d bytes truncated ...]\n", tail-head+dropped) + output[tail:], true
 }
 
 // runeBoundary returns the largest index i <= n where a UTF-8 character of s
@@ -805,25 +805,44 @@ func randomID() (string, error) {
 // streamWriter collects a foreground command's output and passes each piece
 // to fn as it arrives. The lock keeps writes ordered when stdout and stderr
 // are copied by separate goroutines.
+//
+// It keeps the first and the last maxBytes bytes, which is all truncateOutput
+// shows, so a command that prints without end does not fill the memory. A
+// maxBytes of 0 or less keeps everything.
 type streamWriter struct {
 	ctx context.Context //nolint:containedctx // handed to fn with each chunk
 	fn  func(context.Context, []byte)
 
-	mu  sync.Mutex
-	buf *bytes.Buffer
+	maxBytes int
+
+	mu         sync.Mutex
+	head, tail bytes.Buffer
+	dropped    int // bytes left out between head and tail
 }
 
 func (w *streamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	n, err := w.buf.Write(p)
-	if w.fn != nil && n > 0 {
-		// The caller may reuse p once Write returns.
-		w.fn(w.ctx, bytes.Clone(p[:n]))
+	room := len(p)
+	if w.maxBytes > 0 {
+		room = min(room, w.maxBytes-w.head.Len())
 	}
 
-	return n, err
+	w.head.Write(p[:room])
+	w.tail.Write(p[room:])
+
+	if over := w.tail.Len() - w.maxBytes; w.maxBytes > 0 && over > 0 {
+		w.tail.Next(over) // discards without copying
+		w.dropped += over
+	}
+
+	if w.fn != nil && len(p) > 0 {
+		// The caller may reuse p once Write returns.
+		w.fn(w.ctx, bytes.Clone(p))
+	}
+
+	return len(p), nil
 }
 
 type lockedWriter struct {
