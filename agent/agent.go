@@ -1031,9 +1031,16 @@ func (a *Agent) handleAgentIteration(
 		rs.contextTokens = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens + u.OutputTokens
 	}
 
-	session = append(session, *msg.Message)
+	message := *msg.Message
+	if msg.FinishReason == llm.FinishContentFilter {
+		// The provider refused the answer: its tool calls must not run, and a
+		// call may not stay in the session without a result.
+		message.ToolCalls = nil
+	}
 
-	return a.processToolCalls(ctx, session, msg.Message, msg.FinishReason, iteration, emit)
+	session = append(session, message)
+
+	return a.processToolCalls(ctx, session, &message, msg.FinishReason, iteration, emit)
 }
 
 // processToolCalls executes the tool calls in message (if any) concurrently,
