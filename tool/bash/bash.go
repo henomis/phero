@@ -112,6 +112,11 @@ const MaxOutputChars = DefaultMaxOutputChars
 // call returns.
 const waitDelay = 2 * time.Second
 
+// backgroundChildNote ends the output of a command that left a process running
+// with the command's output still open.
+const backgroundChildNote = "[a background process still held this output, which is now closed: it may stop at its " +
+	"next write. Start it with run_in_background instead, or redirect its output]"
+
 const randomIDBytes = 8
 
 const rmRFSlash = "rm -rf /"
@@ -486,9 +491,7 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 
 	out, truncated := t.truncateOutput(w.head.String()+w.tail.String(), w.dropped)
 
-	// exec.ErrWaitDelay means the command succeeded, but left a background
-	// child that holds its output open.
-	if err == nil || (errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil) {
+	if err == nil {
 		return &Output{Output: out, Running: false, Truncated: truncated}, nil
 	}
 
@@ -497,15 +500,17 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 		return nil, ctx.Err()
 	}
 
+	// The command succeeded, but left a background child that held its output
+	// open. The child dies if it writes to it again: say so.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return &Output{Output: withNote(out, backgroundChildNote), Truncated: truncated}, nil
+	}
+
 	// The command's own timeout expired: return what it printed so far, so
 	// the model can see how far it got.
 	if runCtx.Err() != nil {
-		if out != "" && !strings.HasSuffix(out, "\n") {
-			out += "\n"
-		}
-
 		// The output is already truncated: the note goes after it, uncut.
-		out += fmt.Sprintf("command timed out after %s", cmdTimeout)
+		out = withNote(out, fmt.Sprintf("command timed out after %s", cmdTimeout))
 
 		return &Output{Output: out, Truncated: truncated, TimedOut: true}, nil
 	}
@@ -514,18 +519,23 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 	// so callers can infer failure without an explicit exit code field.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		if out != "" && !strings.HasSuffix(out, "\n") {
-			out += "\n"
-		}
-
 		// The output is already truncated: the note goes after it, uncut.
-		out += fmt.Sprintf("exit code: %d", exitErr.ExitCode())
+		out = withNote(out, fmt.Sprintf("exit code: %d", exitErr.ExitCode()))
 
 		return &Output{Output: out, Running: false, Truncated: truncated}, nil
 	}
 
 	// For execution failures (e.g., bash missing), surface the error.
 	return nil, err
+}
+
+// withNote returns out with note on a line of its own at the end.
+func withNote(out, note string) string {
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+
+	return out + note
 }
 
 func (t *Tool) output(_ context.Context, input *OutputInput) (*OutputOutput, error) {

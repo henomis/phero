@@ -17,7 +17,9 @@ package bash
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -450,7 +452,7 @@ func TestRun_BackgroundChildKeepsTheOutput(t *testing.T) {
 	}
 
 	out, err := tool.run(context.Background(), &Input{Command: "echo started; sleep 5 &"})
-	if err != nil || out.Output != "started\n" {
+	if err != nil || out.Output != "started\n"+backgroundChildNote {
 		t.Fatalf("run = %+v, %v; want the output and no error", out, err)
 	}
 }
@@ -478,5 +480,33 @@ func TestStreamWriter_Bounded(t *testing.T) {
 		if kept := bounded.head.Len() + bounded.tail.Len(); kept > 200 {
 			t.Errorf("size %d: kept %d bytes, want at most 200", size, kept)
 		}
+	}
+}
+
+// A command that prints without end must not fill the memory.
+func TestRun_OutputMemoryIsBounded(t *testing.T) {
+	requireBash(t)
+
+	tool, err := New(WithMaxOutputChars(1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const printed = 50_000_000
+
+	var before, after runtime.MemStats
+
+	runtime.ReadMemStats(&before)
+
+	out, err := tool.run(context.Background(), &Input{Command: fmt.Sprintf("head -c %d /dev/zero", printed)})
+
+	runtime.ReadMemStats(&after)
+
+	if err != nil || !out.Truncated {
+		t.Fatalf("run = %+v, %v; want a truncated output", out, err)
+	}
+
+	if used := after.TotalAlloc - before.TotalAlloc; used > printed/5 {
+		t.Fatalf("allocated %d bytes for %d bytes of output", used, printed)
 	}
 }
