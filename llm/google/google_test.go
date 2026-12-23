@@ -491,8 +491,12 @@ func TestExecute_Blocked(t *testing.T) {
 	_, err := newClient(f).Execute(ctx, []llm.Message{llm.UserMessage(llm.Text("q"))})
 
 	var e *google.NoContentError
-	if !errors.As(err, &e) || e.BlockReason != "SAFETY" {
+	if !errors.As(err, &e) || e.BlockReason != "SAFETY" || !errors.Is(err, llm.ErrGuardrailBlocked) {
 		t.Fatalf("err = %v", err)
+	}
+
+	if errors.Is(&google.NoContentError{FinishReason: "MAX_TOKENS"}, llm.ErrGuardrailBlocked) {
+		t.Fatal("an empty answer is not a blocked prompt")
 	}
 }
 

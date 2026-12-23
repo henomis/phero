@@ -17,6 +17,8 @@ package google
 import (
 	"errors"
 	"fmt"
+
+	"github.com/henomis/phero/v2/llm"
 )
 
 // ErrToolMessageMissingToolCallID is returned when a tool message has no
@@ -113,6 +115,12 @@ func (e *NoContentError) Error() string {
 	default:
 		return "google: empty answer"
 	}
+}
+
+// Is reports true for llm.ErrGuardrailBlocked when Gemini blocked the prompt,
+// so callers can tell a refused prompt from a failed call.
+func (e *NoContentError) Is(target error) bool {
+	return target == llm.ErrGuardrailBlocked && e.BlockReason != ""
 }
 
 // IncompleteStreamError is returned when a streamed response ends before any
