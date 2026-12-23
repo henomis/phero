@@ -98,6 +98,10 @@ func TestBashTool_FailureAddsExitCodeMarker(t *testing.T) {
 		return
 	}
 
+	if out.ExitCode != 7 {
+		t.Fatalf("ExitCode = %d, want 7", out.ExitCode)
+	}
+
 	if !strings.Contains(out.Output, "exit code: 7") {
 		t.Fatalf("expected exit code marker, got: %q", out.Output)
 	}

@@ -54,6 +54,9 @@ type Output struct {
 	// TimedOut reports that the command was killed when its timeout expired;
 	// Output holds what it printed until then.
 	TimedOut bool `json:"timed_out,omitempty"`
+	// ExitCode is the exit code of a command that failed, -1 when a signal
+	// ended it; 0 when it succeeded, runs in the background or timed out.
+	ExitCode int `json:"exit_code,omitempty"`
 }
 
 // OutputInput represents input for retrieving background shell output.
@@ -515,14 +518,13 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 		return &Output{Output: out, Truncated: truncated, TimedOut: true}, nil
 	}
 
-	// If the command executed but failed (non-zero exit), return output with an inline marker
-	// so callers can infer failure without an explicit exit code field.
+	// If the command executed but failed (non-zero exit), the output says so too.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		// The output is already truncated: the note goes after it, uncut.
 		out = withNote(out, fmt.Sprintf("exit code: %d", exitErr.ExitCode()))
 
-		return &Output{Output: out, Running: false, Truncated: truncated}, nil
+		return &Output{Output: out, Truncated: truncated, ExitCode: exitErr.ExitCode()}, nil
 	}
 
 	// For execution failures (e.g., bash missing), surface the error.
