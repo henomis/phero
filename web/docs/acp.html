@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phero • ACP</title>
+  <link rel="stylesheet" href="styles.css">
+  <link href="https://fonts.googleapis.com/css?family=Space+Grotesk:700|Inter:400,500|JetBrains+Mono:400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/themes/prism-tomorrow.min.css">
+</head>
+<body>
+  <nav class="navbar">
+    <ul>
+      <li><a href="../index.html">🐜 Phero</a></li>
+      <li><a href="index.html">Home</a></li>
+      <li><a href="llm.html">LLM</a></li>
+      <li><a href="agent.html">Agent</a></li>
+      <li><a href="trace.html">Trace</a></li>
+      <li><a href="tool.html">Tool</a></li>
+      <li><a href="mcp.html">MCP</a></li>
+      <li><a href="a2a.html">A2A</a></li>
+      <li><a href="nats.html">NATS</a></li>
+      <li><a href="acp.html">ACP</a></li>
+      <li><a href="embedding.html">Embedding</a></li>
+      <li><a href="textsplitter.html">Textsplitter</a></li>
+      <li><a href="vectorstore.html">Vectorstore</a></li>
+      <li><a href="rag.html">RAG</a></li>
+      <li><a href="memory.html">Memory</a></li>
+      <li><a href="skill.html">Skill</a></li>
+    </ul>
+  </nav>
+
+  <header>
+    <h1>ACP</h1>
+    <p class="subtitle">Use an agent from an editor with the Agent Client Protocol.</p>
+  </header>
+
+  <main>
+    <section>
+      <h2>What it is</h2>
+      <p>
+        The <code>acp</code> package serves Phero agents over the
+        <a href="https://agentclientprotocol.com">Agent Client Protocol (ACP)</a> v1, so an editor such as Zed, or any
+        other ACP client, can drive them. The client starts your program and talks to it on stdin and stdout.
+      </p>
+      <p>
+        The client opens a session for a working directory and sends prompts. The server streams the agent's text,
+        reasoning and tool calls, asks the user before a tool that you guard runs, and shows the changes to files as diffs.
+      </p>
+    </section>
+
+    <section>
+      <h2>Quick start</h2>
+      <pre><code class="language-go">package main
+
+import (
+    "context"
+    "log"
+    "os"
+
+    "github.com/henomis/phero/v2/acp"
+    "github.com/henomis/phero/v2/agent"
+    "github.com/henomis/phero/v2/llm/openai"
+)
+
+func main() {
+    client := openai.New(os.Getenv("OPENAI_API_KEY"))
+
+    srv, err := acp.New(func(ctx context.Context, cfg acp.SessionConfig) (*agent.Agent, error) {
+        return agent.New(client, "coder", "You are a coding agent. You work in "+cfg.Cwd)
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    // Serves until the client disconnects.
+    if err := srv.Run(context.Background(), os.Stdin, os.Stdout); err != nil {
+        log.Fatal(err)
+    }
+}</code></pre>
+      <p>
+        Nothing else may write to stdout: it carries the protocol. The server logs to <code>slog.Default()</code>, which
+        writes to stderr unless you change it.
+      </p>
+      <p>
+        <a href="https://github.com/henomis/phero/tree/main/examples/acp">examples/acp</a> is a complete coding agent
+        with file tools, bash, permissions and saved sessions. Its README shows how to add it to Zed.
+      </p>
+    </section>
+
+    <section>
+      <h2>The factory</h2>
+      <p>
+        The server calls your <code>Factory</code> once for each session that the client opens or loads, because each has
+        its own working directory. It must return a new agent every time. <code>SessionConfig</code> holds:
+      </p>
+      <ul>
+        <li><code>Cwd</code>: the session's working directory, an absolute path. Give it to your tools.</li>
+        <li><code>Policy</code>: the <a href="tool.html">permission policy</a> that asks the client's user. Install it
+          on your tools with <code>Policy.Apply</code>.</li>
+        <li><code>MCPServers</code>: the MCP servers the client configured, for information. The server starts them
+          itself.</li>
+      </ul>
+      <p>
+        The turns of a session share a conversation. The server sets the agent's memory, over one that the factory set.
+      </p>
+      <p>
+        The factory's <code>ctx</code> ends with the session, so release what you opened for it with
+        <code>context.AfterFunc</code>. <code>Run</code> does not wait for those functions: wait for them yourself when
+        they must finish before the program exits. A program that serves on <code>os.Stdout</code> should also catch
+        <code>SIGPIPE</code> with <code>signal.Notify</code>: Go otherwise ends it at the first write after the client
+        died, before any cleanup.
+      </p>
+    </section>
+
+    <section>
+      <h2>Permissions</h2>
+      <pre><code class="language-go">factory := func(ctx context.Context, cfg acp.SessionConfig) (*agent.Agent, error) {
+    read, err := file.NewReadTool(file.WithWorkingDirectory(cfg.Cwd))
+    if err != nil {
+        return nil, err
+    }
+
+    write, err := file.NewWriteTool(file.WithWorkingDirectory(cfg.Cwd))
+    if err != nil {
+        return nil, err
+    }
+
+    tools := []*llm.Tool{read.Tool(), write.Tool()}
+    cfg.Policy.Apply(tools...) // without this, they run unasked
+
+    a, err := agent.New(client, "coder", "You are a coding agent. You work in "+cfg.Cwd)
+    if err != nil {
+        return nil, err
+    }
+
+    for _, t := range tools {
+        if err := a.AddTool(t); err != nil {
+            return nil, err
+        }
+    }
+
+    return a, nil
+}
+
+srv, err := acp.New(factory, acp.WithPermissions(
+    permission.WithAllow("read"),       // runs without asking
+    permission.WithDeny("write(.env)"), // never runs
+))</code></pre>
+      <ul>
+        <li><strong>A tool without the policy runs unasked.</strong> Apply it to every tool that can do harm. The tools
+          of the client's MCP servers get it from the server.</li>
+        <li>A call that no rule decides is asked. The user can allow it once, always allow it, or reject it.</li>
+        <li>"Always" holds until the session ends, and is not saved with it. The option names what it covers, and is
+          left out when the policy would remember nothing, for example for <code>sh &lt; script</code>.</li>
+        <li><code>WithPermissions</code> sets the rules of every session. A factory can add allow rules with
+          <code>cfg.Policy.Allow</code>. The working directory and the asker are set by the server.</li>
+        <li>Rules are no sandbox. See <a href="tool.html#coding-agent-safety">Running a coding agent safely</a>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Tool calls and diffs</h2>
+      <p>
+        The client sees each call before it runs: a title, its kind (read, edit, search, execute, fetch or other), the
+        file it touches and its arguments. For the <code>write</code>, <code>edit</code> and <code>multi_edit</code>
+        tools of <code>tool/file</code> it also gets a diff, or a note when the current file cannot be shown.
+      </p>
+      <p>
+        This goes by the names of the built-in tools. For any other tool the kind is "other", and an argument named
+        <code>file_path</code> or <code>path</code> is taken for the file.
+      </p>
+    </section>
+
+    <section>
+      <h2>Context window</h2>
+      <p>
+        With <code>WithContextWindow(tokens)</code> the client is told after each model call how much of the window is in
+        use. The provider must report token usage. The option does not limit the conversation: for that, use
+        <code>agent.SetCompaction</code>, whose start the client sees as a thought.
+      </p>
+    </section>
+
+    <section>
+      <h2>MCP servers</h2>
+      <p>
+        The server starts the stdio <a href="mcp.html">MCP</a> servers that the client configures for a session, in its
+        directory, and stops them with it. They get the variables the client sets and a minimal environment, not your
+        program's.
+      </p>
+      <ul>
+        <li>Their tools are named <code>mcp_&lt;server&gt;__&lt;tool&gt;</code>, so <code>mcp_github__*</code> is a rule
+          for a whole server. A second server of the same name becomes <code>mcp_github_2__</code>.</li>
+        <li>Each server has 30 seconds to start. When one fails, so does opening the session.</li>
+        <li>The text of a tool result is cut at 30,000 bytes.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Saved sessions</h2>
+      <p>
+        <code>WithStore(dir)</code> saves each session in a JSON file in <code>dir</code>, and lets the client load it
+        again with <code>session/load</code>, also after a restart. The server makes a new agent with the factory, sends
+        the client the conversation and goes on from there.
+      </p>
+      <pre><code class="language-go">srv, err := acp.New(factory, acp.WithStore("/home/me/.cache/my-agent/sessions"))</code></pre>
+      <ul>
+        <li>A session is saved when its first turn ends. The files are readable by the user only, but not encrypted, and
+          hold what the tools returned. Nothing deletes them.</li>
+        <li>After a compaction the client gets the summary, as a thought, and the messages after it. The file keeps the
+          older messages.</li>
+        <li>A prompt that the provider refused is not kept, because it would make the next ones fail too.</li>
+        <li>Open a session on one connection at a time, in any process: two of them overwrite each other's turns.</li>
+      </ul>
+      <p>Without it, a session is lost when the connection ends.</p>
+    </section>
+
+    <section>
+      <h2>Stop reasons</h2>
+      <ul>
+        <li><code>end_turn</code>: the agent answered, or a tool stopped the run.</li>
+        <li><code>cancelled</code>: the client cancelled the turn.</li>
+        <li><code>max_tokens</code>: the answer was cut off at the model's output limit.</li>
+        <li><code>max_turn_requests</code>: the agent reached its iteration limit. The default of 25 is low for coding:
+          raise it with <code>SetMaxIterations</code>.</li>
+        <li><code>refusal</code>: the provider's content filter or a guardrail blocked the turn.</li>
+      </ul>
+      <p>Any other failure is sent to the client as an error of the prompt. The session can go on.</p>
+    </section>
+
+    <section>
+      <h2>API reference</h2>
+      <ul>
+        <li><code>acp.New(factory, opts...) (*Server, error)</code>: create a server</li>
+        <li><code>srv.Run(ctx, r, w) error</code>: serve one client. It returns <code>nil</code> when the client
+          disconnects and <code>ctx.Err()</code> when <code>ctx</code> is cancelled, after the running turns have
+          stopped.</li>
+      </ul>
+
+      <h3>Options</h3>
+      <ul>
+        <li><code>WithName(name)</code>, <code>WithVersion(version)</code>: what the client is told about the agent
+          (default <code>"phero"</code>, <code>"0.1.0"</code>)</li>
+        <li><code>WithPermissions(opts...)</code>: the options of every session's permission policy</li>
+        <li><code>WithContextWindow(tokens)</code>: report the context window in use</li>
+        <li><code>WithStore(dir)</code>: save the sessions</li>
+      </ul>
+
+      <h3>Errors</h3>
+      <ul>
+        <li><code>ErrFactoryRequired</code>: nil factory passed to <code>New</code></li>
+        <li><code>ErrNoAgent</code>: the factory returned neither an agent nor an error; sent to the client</li>
+      </ul>
+      <p>
+        An error of the factory reaches the client as an internal error. Return a <code>RequestError</code> of
+        <code>github.com/coder/acp-go-sdk</code> to choose its code and message.
+      </p>
+    </section>
+
+    <section>
+      <h2>Limits</h2>
+      <ul>
+        <li>Tools run in your program, on its machine and with its rights, and not through the client's
+          <code>fs</code> and <code>terminal</code> methods. So they do not see unsaved changes in the editor.</li>
+        <li>Prompts can hold text and resource links. The model gets a link as its name and URI. Images, audio and
+          embedded resources are rejected.</li>
+        <li>Only stdio MCP servers.</li>
+        <li>One prompt at a time in a session. Different sessions run at the same time.</li>
+        <li>Listing, resuming, closing and deleting sessions, modes and configuration options are not supported.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Related packages</h2>
+      <ul>
+        <li><a href="agent.html">agent</a>: the agent that a factory returns</li>
+        <li><a href="tool.html">tool</a>: the file and bash tools, and the permission policy</li>
+        <li><a href="mcp.html">mcp</a>: MCP servers as tools, without a client that configures them</li>
+        <li><a href="a2a.html">a2a</a> and <a href="nats.html">nats</a>: serve an agent to other agents</li>
+      </ul>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-go.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+</body>
+</html>
