@@ -28,6 +28,7 @@ Phero is a modern Go framework for building multi-agent AI systems. Like ants in
 - **🔀 Agent handoffs** Transfer control between agents at runtime; `Result.Handoffs` tells you where to route next and with what context (more than one means fan-out)
 - **🌐 A2A protocol** Expose any agent as an HTTP A2A server, or call remote A2A agents as local tools
 - **🔀 NATS Agent Protocol** Register agents as NATS micro services and discover/call them over pub/sub; wire-compatible with TypeScript and Python SDKs
+- **⌨️ Agent Client Protocol** Use an agent from Zed and other ACP editors, with permission questions, diffs and saved sessions
 - **🧩 LLM abstraction** Work with OpenAI-compatible endpoints (OpenAI, Ollama, etc.), Anthropic and Google Gemini
 - **🖼️ Multimodal input** Mix text and images with typed content parts (`llm.Text`, `llm.ImageURL`, `llm.ImageFile`)
 - **🔊 Audio I/O** OpenAI backend supports speech-to-text and text-to-speech via `llm.Transcriber` and `llm.SpeechSynthesizer`
@@ -47,7 +48,7 @@ Phero is a modern Go framework for building multi-agent AI systems. Like ants in
 
 ### Requirements
 
-- Go 1.25.5 or later
+- Go 1.26.4 or later
 - An LLM provider (OpenAI / Ollama / OpenAI-compatible endpoint, Anthropic, or Google Gemini)
 
 
@@ -106,6 +107,7 @@ Phero is organized into focused packages, each solving a specific problem:
 - **`mcp`** Model Context Protocol adapter for external tool integration
 - **`a2a`** Agent-to-Agent (A2A) protocol — expose agents as HTTP servers or call remote agents as tools
 - **`nats`** NATS Agent Protocol v0.3 — register agents as NATS micro services; discover and call them over pub/sub
+- **`acp`** Agent Client Protocol (ACP) server — serve agents to editors and other clients over stdin and stdout
 - **`trace`** Span-based tracing with a pluggable `Provider` and processors; `trace/text` for a colorized span tree; `trace/jsonfile` for NDJSON; `trace/otel` for OpenTelemetry GenAI spans; W3C `Inject`/`Extract`; `trace.InstrumentLLM` for raw LLM calls
 - **`tool/agent`** Create and run a sub-agent at runtime as a delegated tool
 - **`tool/file`** Filesystem tools (`read`, `write`, `edit`, `glob`, `grep`)
@@ -135,6 +137,7 @@ Comprehensive examples are included in the [`examples/`](examples/) directory:
 | [A2A Multi-Agent Newsroom](examples/a2a/multi-agent/) | Three specialised agents (researcher, writer, editor) each running as an independent A2A server, coordinated by a local orchestrator |
 | [NATS Agent](examples/nats-agent/) | Register a Phero agent as a NATS micro service and interact with it from an interactive client using the NATS Agent Protocol |
 | [NATS Multi-Agent Newsroom](examples/nats-agent/multi-agent/) | Three specialised agents running as NATS micro services, orchestrated via service discovery and `Client.AsTool()` |
+| [ACP Coding Agent](examples/acp/) | Small coding agent for Zed and other editors over the Agent Client Protocol: file tools, bash, permission questions and saved sessions |
 | [Debate Committee](examples/debate-committee/) | Multi-agent architecture where committee members debate independently and a judge synthesizes the final decision |
 | [Evaluator-Optimizer](examples/evaluator-optimizer/) | Iterative generation loop where an optimizer proposes drafts and an evaluator critiques them until quality criteria are met |
 | [Human-in-the-Loop](examples/human-in-the-loop/) | Multi-agent flow that pauses for explicit human approval/input before continuing |

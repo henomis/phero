@@ -17,6 +17,7 @@
 package summary
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/henomis/phero/v2/llm"
@@ -28,6 +29,24 @@ const (
 	toolArgsLimit = 500
 	toolTextLimit = 4000
 )
+
+// ErrEmpty is returned for an answer without text. Storing it would replace
+// the messages it stands for with nothing.
+var ErrEmpty = errors.New("the model returned an empty summary")
+
+// Text returns the summary the model answered with.
+func Text(res *llm.Result) (string, error) {
+	if res == nil || res.Message == nil {
+		return "", ErrEmpty
+	}
+
+	text := res.Message.TextContent()
+	if strings.TrimSpace(text) == "" {
+		return "", ErrEmpty
+	}
+
+	return text, nil
+}
 
 // Conversation renders messages for a summary prompt: each message's
 // role and text, tool results with their status and call ID, and tool calls

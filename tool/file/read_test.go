@@ -176,3 +176,28 @@ func TestReadTool_PlainText(t *testing.T) {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 }
+
+// Empty text would look like an empty file.
+func TestReadTool_OffsetPastEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("a\nb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tool, err := NewReadTool()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, offset := range []int{2, 10} {
+		_, err = tool.read(context.Background(), &ReadInput{FilePath: path, Offset: offset})
+		if !errors.Is(err, ErrOffsetPastEnd) || !strings.Contains(err.Error(), "the file has 2 lines") {
+			t.Errorf("offset %d: err = %v, want ErrOffsetPastEnd with the line count", offset, err)
+		}
+	}
+
+	if out, lastErr := tool.read(context.Background(), &ReadInput{FilePath: path, Offset: 1}); lastErr != nil ||
+		!strings.Contains(out, "2\tb") {
+		t.Errorf("last line = %q, %v", out, lastErr)
+	}
+}

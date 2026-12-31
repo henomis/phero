@@ -1087,3 +1087,32 @@ func TestExecute_MaxOutputTokensPerCall(t *testing.T) {
 		t.Fatalf("max_tokens = %d, want the call's 64", req.MaxTokens)
 	}
 }
+
+// A turn refused or cut while thinking holds no answer: sent back, Anthropic
+// would reject it, and with it every later call of the conversation.
+func TestExecute_ThinkingOnlyMessageIsLeftOut(t *testing.T) {
+	var body []byte
+
+	srv := capturingServer(t, &body)
+	defer srv.Close()
+
+	msgs := []llm.Message{
+		llm.UserMessage(llm.Text("q")),
+		llm.AssistantMessage([]llm.ContentPart{llm.Reasoning("thought", "sig")}),
+		llm.UserMessage(llm.Text("again")),
+	}
+
+	c := anthropic.New("key", anthropic.WithBaseURL(srv.URL), anthropic.WithThinking(1024))
+	if _, err := c.Execute(context.Background(), msgs); err != nil {
+		t.Fatal(err)
+	}
+
+	var req wireRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(req.Messages) != 1 || req.Messages[0].Role != "user" || len(req.Messages[0].Content) != 2 {
+		t.Fatalf("messages = %+v, want both user texts in one turn", req.Messages)
+	}
+}

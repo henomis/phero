@@ -11,7 +11,7 @@
 <body>
   <nav class="navbar">
     <ul>
-      <li><a href="../index.html">ð Phero</a></li>
+      <li><a href="../index.html">🐜 Phero</a></li>
       <li><a href="index.html">Home</a></li>
       <li><a href="llm.html">LLM</a></li>
       <li><a href="agent.html">Agent</a></li>
@@ -20,6 +20,7 @@
       <li><a href="mcp.html">MCP</a></li>
       <li><a href="a2a.html">A2A</a></li>
       <li><a href="nats.html">NATS</a></li>
+      <li><a href="acp.html">ACP</a></li>
       <li><a href="embedding.html">Embedding</a></li>
       <li><a href="textsplitter.html">Textsplitter</a></li>
       <li><a href="vectorstore.html">Vectorstore</a></li>
@@ -376,8 +377,8 @@ bashTool, err := bash.New(bash.WithRunner(runner), bash.WithWorkingDirectory(rep
       </ul>
       <p>
         A command killed at its timeout is not an error: the result holds what it printed until then, followed by
-        "command timed out after …", with <code>TimedOut</code> set, so the model sees how far it got. A cancelled
-        caller context still returns the context's error.
+        "command timed out after …", with <code>TimedOut</code> set, so the model sees how far it got. A command that fails is not one either: its
+        output ends with "exit code: N", and <code>ExitCode</code> is set. A cancelled caller context still returns the context's error.
       </p>
       <p>
         On Unix, each command runs in its own process group. A timeout, a cancelled context or
@@ -632,7 +633,8 @@ policy.Apply(readTool.Tool(), bashTool.Tool(), editTool.Tool())</code></pre>
           <code>&amp;&amp;</code>), and the subjects an <code>AllowAlways</code> answer allows from then on
           (<code>Subjects</code>), so a question can show both exactly. <code>Subjects</code> lists each subject once and leaves
           out those an earlier answer already allows, and those an ask rule matches, which are never stored: the ask
-          rule would ask again anyway. <code>Reason</code> says why it is asked:
+          rule would ask again anyway. A bash line with a pipe or a coprocess is remembered as a whole, and one that redirects a
+          command's input (<code>sh &lt; script</code>, a heredoc) is never remembered. <code>Reason</code> says why it is asked:
           <code>ReasonNoRule</code>, <code>ReasonAskRule</code> or <code>ReasonOpaque</code> (a command line it cannot
           split).</li>
         <li><strong>Bash rules are advisory, not a security boundary.</strong> They match the command text, so a deny

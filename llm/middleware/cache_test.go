@@ -398,3 +398,40 @@ func TestSemanticCache_StreamMissThenHit(t *testing.T) {
 		t.Fatalf("inner calls = %d, want 1: the second stream should be a cache hit", inner.calls)
 	}
 }
+
+func TestSemanticCache_EmptyOrRefusedAnswerIsNotStored(t *testing.T) {
+	for name, bad := range map[string]llm.Result{
+		"empty":   {FinishReason: llm.FinishStop},
+		"refused": {FinishReason: llm.FinishContentFilter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := ""
+			if name == "refused" {
+				text = "I can"
+			}
+
+			msg := llm.AssistantMessage([]llm.ContentPart{llm.Text(text)})
+			bad.Message = &msg
+			store := &memStore{}
+
+			mw, err := middleware.NewSemanticCache(mapEmbedder{fn: func(string) embedding.Vector {
+				return embedding.Vector{1, 0, 0}
+			}}, store)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			client := llm.Use(llm.Func(func(context.Context, []llm.Message, ...llm.CallOption) (*llm.Result, error) {
+				return &bad, nil
+			}), mw)
+
+			if _, err = client.Execute(context.Background(), []llm.Message{llm.UserMessage(llm.Text("q"))}); err != nil {
+				t.Fatal(err)
+			}
+
+			if len(store.points) != 0 {
+				t.Fatalf("stored %d answers, want none", len(store.points))
+			}
+		})
+	}
+}

@@ -372,8 +372,8 @@ func partsFromContent(content []llm.ContentPart) ([]*genai.Part, error) {
 	return parts, nil
 }
 
-// toolsToGenai declares the tools as functions, with their JSON schemas as
-// they are.
+// toolsToGenai declares the tools as functions. Gemini has no strict mode, so
+// the schemas are the ones that keep optional arguments optional.
 func toolsToGenai(tools []*llm.Tool) []*genai.Tool {
 	decls := make([]*genai.FunctionDeclaration, 0, len(tools))
 
@@ -382,7 +382,7 @@ func toolsToGenai(tools []*llm.Tool) []*genai.Tool {
 			continue
 		}
 
-		schema := t.InputSchema()
+		schema := t.Schema(false)
 		if schema == nil {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}

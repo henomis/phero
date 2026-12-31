@@ -55,6 +55,12 @@ func (c *Client) ExecuteStream(
 			}
 		}
 
+		if col.finish == "" && len(col.parts) > 0 {
+			// Gemini ends every answer with a finish reason: this one broke off.
+			yield(llm.StreamChunk{}, &IncompleteStreamError{})
+			return
+		}
+
 		msg, err := col.message()
 		if err != nil {
 			yield(llm.StreamChunk{}, err)
@@ -126,11 +132,15 @@ func (c *collector) add(res *genai.GenerateContentResponse) []*genai.Part {
 	return added
 }
 
-// message assembles the collected parts. Without any, it reports why: a
-// blocked prompt or answer, or a stream that ended early.
+// message assembles the collected parts. Without any, it is empty when the
+// finish reason explains that; otherwise the error says why there are none.
 func (c *collector) message() (*llm.Message, error) {
 	if len(c.parts) > 0 {
 		return messageFromParts(c.parts), nil
+	}
+
+	if c.finish != "" {
+		return messageFromParts(nil), emptyAnswer(c.finish)
 	}
 
 	if _, err := candidateParts(c.last); err != nil {

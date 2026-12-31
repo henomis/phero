@@ -120,17 +120,19 @@ func (w *WriteTool) plan(input *WriteInput, withBefore bool) (*Change, error) {
 
 	change := &Change{Path: resolvedPath, After: []byte(input.Content), Perm: defaultFileMode}
 
-	info, err := os.Stat(resolvedPath)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(resolvedPath); errors.Is(err, os.ErrNotExist) {
 		return change, nil
-	}
-
-	if err != nil {
+	} else if err != nil {
 		return nil, err
 	}
 
 	if w.noOverwrite {
 		return nil, ErrFileExists
+	}
+
+	info, err := statRegular(resolvedPath)
+	if err != nil {
+		return nil, err
 	}
 
 	change.Existed, change.Perm = true, info.Mode().Perm()

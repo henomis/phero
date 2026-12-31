@@ -476,6 +476,8 @@ func messagesToAnthropic(messages []llm.Message) ([]anthropicapi.TextBlockParam,
 				}
 			}
 
+			thinking := len(blocks)
+
 			for _, p := range m.Parts {
 				if p.Type == llm.ContentTypeText && strings.TrimSpace(p.Text) != "" {
 					blocks = append(blocks, anthropicapi.NewTextBlock(p.Text))
@@ -489,6 +491,12 @@ func messagesToAnthropic(messages []llm.Message) ([]anthropicapi.TextBlockParam,
 				}
 
 				blocks = append(blocks, anthropicapi.NewToolUseBlock(id, toolCallInput(tc.Function.Arguments), tc.Function.Name))
+			}
+
+			// A turn cut or refused while thinking: Anthropic rejects an assistant
+			// message that ends in a thinking block.
+			if len(blocks) == thinking {
+				continue
 			}
 
 			add(llm.RoleAssistant, blocks...)

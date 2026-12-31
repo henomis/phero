@@ -15,6 +15,7 @@
 package google_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -113,5 +114,78 @@ func TestExecuteStream_Blocked(t *testing.T) {
 	var e *google.NoContentError
 	if !errors.As(got, &e) || e.BlockReason != "PROHIBITED_CONTENT" {
 		t.Fatalf("err = %v", got)
+	}
+}
+
+func streamErr(f *fakeGemini) (final llm.StreamChunk, err error) {
+	for chunk, e := range newClient(f).ExecuteStream(ctx, []llm.Message{llm.UserMessage(llm.Text("q"))}) {
+		if e != nil {
+			return final, e
+		}
+
+		final = chunk
+	}
+
+	return final, nil
+}
+
+func TestExecuteStream_BrokenOff(t *testing.T) {
+	_, err := streamErr(newFake(t, `{"candidates":[{"content":{"role":"model","parts":[{"text":"The answer is"}]}}]}`))
+
+	var e *google.IncompleteStreamError
+	if !errors.As(err, &e) {
+		t.Fatalf("err = %v, want IncompleteStreamError", err)
+	}
+}
+
+func TestEmptyAnswers(t *testing.T) {
+	for raw, want := range map[string]llm.FinishReason{
+		"STOP": llm.FinishStop, "MAX_TOKENS": llm.FinishLength, "SAFETY": llm.FinishContentFilter,
+		"LANGUAGE":                llm.FinishContentFilter,
+		"MALFORMED_FUNCTION_CALL": llm.FinishError,
+	} {
+		answer := `{"candidates":[{"finishReason":"` + raw + `"}]}`
+		res, err := newClient(newFake(t, answer)).Execute(ctx, []llm.Message{llm.UserMessage(llm.Text("q"))})
+		// A last chunk without a candidate must not hide the reason.
+		final, streamedErr := streamErr(newFake(t, answer+"\n"+`{"usageMetadata":{"promptTokenCount":1}}`))
+
+		if want == llm.FinishError {
+			var e, streamed *google.NoContentError
+			if !errors.As(err, &e) || !errors.As(streamedErr, &streamed) || e.FinishReason != raw || streamed.FinishReason != raw {
+				t.Errorf("%s: err = %v, streamed %v; want NoContentError", raw, err, streamedErr)
+			}
+
+			continue
+		}
+
+		if err != nil || res.FinishReason != want || res.Message == nil || len(res.Message.Parts) != 0 {
+			t.Errorf("%s: Execute = %+v, %v; want an empty message with %s", raw, res, err, want)
+		}
+
+		if streamedErr != nil || !final.Done || final.FinishReason != want || final.Message == nil {
+			t.Errorf("%s: stream = %+v, %v; want an empty message with %s", raw, final, streamedErr, want)
+		}
+	}
+}
+
+func TestToolSchema_KeepsOptionalArguments(t *testing.T) {
+	type input struct {
+		Command string `json:"command"`
+		Timeout int    `json:"timeout,omitempty"`
+	}
+
+	tool, err := llm.NewTool("run", "Runs.", func(context.Context, *input) (string, error) { return "", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := newFake(t)
+	if _, err = newClient(f).Execute(ctx, []llm.Message{llm.UserMessage(llm.Text("q"))}, llm.WithTools(tool)); err != nil {
+		t.Fatal(err)
+	}
+
+	schema := get(t, f.request(t, 0), "tools", 0, "functionDeclarations", 0, "parametersJsonSchema")
+	if required, _ := schema.(map[string]any)["required"].([]any); len(required) != 1 || required[0] != "command" {
+		t.Fatalf("required = %v, want only command", required)
 	}
 }

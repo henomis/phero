@@ -22,6 +22,7 @@ import (
 
 	"github.com/henomis/phero/v2/agent"
 	"github.com/henomis/phero/v2/llm"
+	"github.com/henomis/phero/v2/memory/simple"
 )
 
 // truncatedThenAnswer returns a tool call cut off at the output limit on the
@@ -161,5 +162,41 @@ func TestRun_FinishReasonOnResult(t *testing.T) {
 
 	if res.TextContent() != "Once upon a" || res.FinishReason != llm.FinishLength {
 		t.Fatalf("result = %q (%s), want the cut text with FinishLength", res.TextContent(), res.FinishReason)
+	}
+}
+
+// A refused answer ends the run: its tool calls neither run nor stay in memory,
+// where they would have no result.
+func TestRun_RefusedToolCallNotRun(t *testing.T) {
+	var ran atomic.Int32
+
+	a := newTruncationAgent(t, llm.Func(func(context.Context, []llm.Message, ...llm.CallOption) (*llm.Result, error) {
+		res := multiToolCallResult(toolCall("write", "c1", `{}`))
+		res.FinishReason = llm.FinishContentFilter
+
+		return res, nil
+	}), &ran)
+
+	mem := simple.New(10)
+	a.SetMemory(mem)
+
+	res, err := a.Run(context.Background(), llm.Text("write main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if ran.Load() != 0 || res.FinishReason != llm.FinishContentFilter {
+		t.Fatalf("ran = %d, finish = %s; want no call and content_filter", ran.Load(), res.FinishReason)
+	}
+
+	saved, err := mem.Retrieve(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, m := range saved {
+		if len(m.ToolCalls) > 0 {
+			t.Fatalf("saved a refused call: %+v", m)
+		}
 	}
 }

@@ -54,6 +54,9 @@ type Output struct {
 	// TimedOut reports that the command was killed when its timeout expired;
 	// Output holds what it printed until then.
 	TimedOut bool `json:"timed_out,omitempty"`
+	// ExitCode is the exit code of a command that failed, -1 when a signal
+	// ended it; 0 when it succeeded, runs in the background or timed out.
+	ExitCode int `json:"exit_code,omitempty"`
 }
 
 // OutputInput represents input for retrieving background shell output.
@@ -111,6 +114,11 @@ const MaxOutputChars = DefaultMaxOutputChars
 // open (a child process still writing) before the pipes are closed, so the
 // call returns.
 const waitDelay = 2 * time.Second
+
+// backgroundChildNote ends the output of a command that left a process running
+// with the command's output still open.
+const backgroundChildNote = "[a background process still held this output, which is now closed: it may stop at its " +
+	"next write. Start it with run_in_background instead, or redirect its output]"
 
 const randomIDBytes = 8
 
@@ -475,19 +483,16 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 		}
 	}
 
-	var buf bytes.Buffer
-
-	w := &streamWriter{ctx: ctx, buf: &buf, fn: t.onOutput}
+	w := &streamWriter{ctx: ctx, fn: t.onOutput, maxBytes: t.maxOutputChars}
 	cmd.Stdout, cmd.Stderr = w, w
 
 	err = cmd.Run()
-	combined := buf.Bytes()
 
 	if report != nil {
 		t.recordState(cmd, report, runCtx.Err() == nil)
 	}
 
-	out, truncated := t.truncateOutput(string(combined))
+	out, truncated := t.truncateOutput(w.head.String()+w.tail.String(), w.dropped)
 
 	if err == nil {
 		return &Output{Output: out, Running: false, Truncated: truncated}, nil
@@ -498,35 +503,41 @@ func (t *Tool) runForeground(ctx context.Context, command string, cmdTimeout tim
 		return nil, ctx.Err()
 	}
 
+	// The command succeeded, but left a background child that held its output
+	// open. The child dies if it writes to it again: say so.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return &Output{Output: withNote(out, backgroundChildNote), Truncated: truncated}, nil
+	}
+
 	// The command's own timeout expired: return what it printed so far, so
 	// the model can see how far it got.
 	if runCtx.Err() != nil {
-		if out != "" && !strings.HasSuffix(out, "\n") {
-			out += "\n"
-		}
-
 		// The output is already truncated: the note goes after it, uncut.
-		out += fmt.Sprintf("command timed out after %s", cmdTimeout)
+		out = withNote(out, fmt.Sprintf("command timed out after %s", cmdTimeout))
 
 		return &Output{Output: out, Truncated: truncated, TimedOut: true}, nil
 	}
 
-	// If the command executed but failed (non-zero exit), return output with an inline marker
-	// so callers can infer failure without an explicit exit code field.
+	// If the command executed but failed (non-zero exit), the output says so too.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		if out != "" && !strings.HasSuffix(out, "\n") {
-			out += "\n"
-		}
-
 		// The output is already truncated: the note goes after it, uncut.
-		out += fmt.Sprintf("exit code: %d", exitErr.ExitCode())
+		out = withNote(out, fmt.Sprintf("exit code: %d", exitErr.ExitCode()))
 
-		return &Output{Output: out, Running: false, Truncated: truncated}, nil
+		return &Output{Output: out, Truncated: truncated, ExitCode: exitErr.ExitCode()}, nil
 	}
 
 	// For execution failures (e.g., bash missing), surface the error.
 	return nil, err
+}
+
+// withNote returns out with note on a line of its own at the end.
+func withNote(out, note string) string {
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+
+	return out + note
 }
 
 func (t *Tool) output(_ context.Context, input *OutputInput) (*OutputOutput, error) {
@@ -591,7 +602,7 @@ func (t *Tool) output(_ context.Context, input *OutputInput) (*OutputOutput, err
 		incremental = strings.Join(filtered, "\n")
 	}
 
-	trimmed, truncated := t.truncateOutput(incremental)
+	trimmed, truncated := t.truncateOutput(incremental, 0)
 	if dropped > 0 {
 		trimmed = fmt.Sprintf("[... %d bytes dropped ...]\n", dropped) + trimmed
 	}
@@ -699,8 +710,9 @@ func (t *Tool) checkCommand(command string) error {
 
 // truncateOutput cuts output longer than maxOutputChars bytes to its first and
 // last halves, joined by a marker saying how many bytes were cut. The cuts
-// fall on UTF-8 character boundaries.
-func (t *Tool) truncateOutput(output string) (string, bool) {
+// fall on UTF-8 character boundaries. dropped counts the bytes already left out
+// of the middle of output (see streamWriter).
+func (t *Tool) truncateOutput(output string, dropped int) (string, bool) {
 	if t.maxOutputChars <= 0 || len(output) <= t.maxOutputChars {
 		return output, false
 	}
@@ -713,7 +725,7 @@ func (t *Tool) truncateOutput(output string) (string, bool) {
 		tail++
 	}
 
-	return output[:head] + fmt.Sprintf("\n[... %d bytes truncated ...]\n", tail-head) + output[tail:], true
+	return output[:head] + fmt.Sprintf("\n[... %d bytes truncated ...]\n", tail-head+dropped) + output[tail:], true
 }
 
 // runeBoundary returns the largest index i <= n where a UTF-8 character of s
@@ -805,25 +817,44 @@ func randomID() (string, error) {
 // streamWriter collects a foreground command's output and passes each piece
 // to fn as it arrives. The lock keeps writes ordered when stdout and stderr
 // are copied by separate goroutines.
+//
+// It keeps the first and the last maxBytes bytes, which is all truncateOutput
+// shows, so a command that prints without end does not fill the memory. A
+// maxBytes of 0 or less keeps everything.
 type streamWriter struct {
 	ctx context.Context //nolint:containedctx // handed to fn with each chunk
 	fn  func(context.Context, []byte)
 
-	mu  sync.Mutex
-	buf *bytes.Buffer
+	maxBytes int
+
+	mu         sync.Mutex
+	head, tail bytes.Buffer
+	dropped    int // bytes left out between head and tail
 }
 
 func (w *streamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	n, err := w.buf.Write(p)
-	if w.fn != nil && n > 0 {
-		// The caller may reuse p once Write returns.
-		w.fn(w.ctx, bytes.Clone(p[:n]))
+	room := len(p)
+	if w.maxBytes > 0 {
+		room = min(room, w.maxBytes-w.head.Len())
 	}
 
-	return n, err
+	w.head.Write(p[:room])
+	w.tail.Write(p[room:])
+
+	if over := w.tail.Len() - w.maxBytes; w.maxBytes > 0 && over > 0 {
+		w.tail.Next(over) // discards without copying
+		w.dropped += over
+	}
+
+	if w.fn != nil && len(p) > 0 {
+		// The caller may reuse p once Write returns.
+		w.fn(w.ctx, bytes.Clone(p))
+	}
+
+	return len(p), nil
 }
 
 type lockedWriter struct {

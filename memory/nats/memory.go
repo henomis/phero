@@ -29,6 +29,7 @@ import (
 
 	"github.com/henomis/phero/v2/internal/natskv"
 	"github.com/henomis/phero/v2/internal/snaplog"
+	"github.com/henomis/phero/v2/internal/summary"
 	"github.com/henomis/phero/v2/llm"
 	"github.com/henomis/phero/v2/memory"
 	"github.com/henomis/phero/v2/trace"
@@ -311,7 +312,7 @@ func (m *Memory) Save(ctx context.Context, messages []llm.Message) error {
 func (m *Memory) merge(
 	ctx context.Context,
 	existing, messages []llm.Message,
-	summary *summaryCache,
+	cache *summaryCache,
 ) ([]llm.Message, error) {
 	merged := append(existing, messages...)
 
@@ -329,7 +330,7 @@ func (m *Memory) merge(
 		return nil, err
 	}
 
-	if summary.message == nil || !bytes.Equal(summary.key, key) {
+	if cache.message == nil || !bytes.Equal(cache.key, key) {
 		history := memory.FormatSummaryPrompt(toSummarize)
 
 		summaryMsg, llmErr := m.llm.Execute(ctx, []llm.Message{history})
@@ -337,12 +338,17 @@ func (m *Memory) merge(
 			return nil, llmErr
 		}
 
-		msg := llm.SystemMessage(memory.SummarySystemMessagePrefix + summaryMsg.Message.TextContent())
-		summary.key, summary.message = key, &msg
+		text, llmErr := summary.Text(summaryMsg)
+		if llmErr != nil {
+			return nil, llmErr
+		}
+
+		msg := llm.SystemMessage(memory.SummarySystemMessagePrefix + text)
+		cache.key, cache.message = key, &msg
 	}
 
 	result := make([]llm.Message, 0, 1+len(toAppend))
-	result = append(result, *summary.message)
+	result = append(result, *cache.message)
 	result = append(result, toAppend...)
 
 	return result, nil

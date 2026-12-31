@@ -281,11 +281,13 @@ func (s *semanticCacheLLM) lookup(ctx context.Context, vector vectorstore.Vector
 }
 
 // persist stores a result against its conversation embedding for future hits.
-// Failures are silently ignored so caching never breaks a successful call.
+// Failures are silently ignored so caching never breaks a successful call. An
+// empty or refused answer is not stored: the next call may get a real one.
 func (s *semanticCacheLLM) persist(
 	ctx context.Context, vector vectorstore.Vector, contract string, result *llm.Result,
 ) {
-	if result == nil {
+	if result == nil || result.Message == nil || result.FinishReason == llm.FinishContentFilter ||
+		(len(result.Message.ToolCalls) == 0 && strings.TrimSpace(result.Message.TextContent()) == "") {
 		return
 	}
 

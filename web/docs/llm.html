@@ -11,7 +11,7 @@
 <body>
   <nav class="navbar">
     <ul>
-      <li><a href="../index.html">ð Phero</a></li>
+      <li><a href="../index.html">🐜 Phero</a></li>
       <li><a href="index.html">Home</a></li>
       <li><a href="llm.html">LLM</a></li>
       <li><a href="agent.html">Agent</a></li>
@@ -20,6 +20,7 @@
       <li><a href="mcp.html">MCP</a></li>
       <li><a href="a2a.html">A2A</a></li>
       <li><a href="nats.html">NATS</a></li>
+      <li><a href="acp.html">ACP</a></li>
       <li><a href="embedding.html">Embedding</a></li>
       <li><a href="textsplitter.html">Textsplitter</a></li>
       <li><a href="vectorstore.html">Vectorstore</a></li>
@@ -256,7 +257,10 @@ llmClient := google.New(
         Token usage maps cached prompt tokens to <code>CacheReadTokens</code> and counts thinking tokens as output.
         API errors are wrapped in <code>*llm.ProviderError</code>, with <code>RetryAfter</code> read from Gemini's
         <code>RetryInfo</code>. Images must be inline (<code>llm.ImageBase64</code> / <code>llm.ImageFile</code>):
-        the Gemini API does not fetch image URLs.
+        the Gemini API does not fetch image URLs. When Gemini blocks a prompt, the <code>*google.NoContentError</code>
+        matches <code>llm.ErrGuardrailBlocked</code>. An answer it refuses or cuts, even an empty one, is a normal result
+        whose <code>FinishReason</code> says so. Gemini has no strict mode, so tools are always offered with their
+        optional arguments optional.
       </p>
     </section>
 

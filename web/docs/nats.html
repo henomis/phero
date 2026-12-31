@@ -11,7 +11,7 @@
 <body>
   <nav class="navbar">
     <ul>
-      <li><a href="../index.html">ð Phero</a></li>
+      <li><a href="../index.html">🐜 Phero</a></li>
       <li><a href="index.html">Home</a></li>
       <li><a href="llm.html">LLM</a></li>
       <li><a href="agent.html">Agent</a></li>
@@ -20,6 +20,7 @@
       <li><a href="mcp.html">MCP</a></li>
       <li><a href="a2a.html">A2A</a></li>
       <li><a href="nats.html">NATS</a></li>
+      <li><a href="acp.html">ACP</a></li>
       <li><a href="embedding.html">Embedding</a></li>
       <li><a href="textsplitter.html">Textsplitter</a></li>
       <li><a href="vectorstore.html">Vectorstore</a></li>
@@ -704,6 +705,7 @@ uv run python examples/02-prompt-text.py --url nats://127.0.0.1:4222 "What is 2+
       <h2>Related packages</h2>
       <ul>
         <li><a href="a2a.html">a2a</a>: HTTP-based agent-to-agent transport — use when NATS is not available</li>
+        <li><a href="acp.html">acp</a>: serve an agent to editors instead of other agents</li>
         <li><a href="memory.html">memory</a>: <code>memory/nats</code> stores conversation history in NATS JetStream KV; <code>memory/nats.Open(nc, bucket, sessionID)</code> creates the bucket if it does not exist, or binds the existing one</li>
         <li><a href="tool.html">tool</a>: <code>tool/kv</code> gives an agent <code>kv_read</code> / <code>kv_write</code> tools over a JetStream KV bucket (<code>kv.Open(nc, bucket)</code>, then <code>store.Tools()</code>)</li>
         <li><a href="agent.html">agent</a>: the agent type wrapped by both <code>Server</code> and <code>Client.AsTool</code></li>

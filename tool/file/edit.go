@@ -124,7 +124,7 @@ func planEdits(
 		return nil, 0, err
 	}
 
-	info, err := os.Stat(resolvedPath)
+	info, err := statRegular(resolvedPath)
 	if err != nil {
 		return nil, 0, err
 	}

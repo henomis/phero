@@ -37,8 +37,8 @@ const (
 // ReadInput is the input schema for the read tool.
 type ReadInput struct {
 	FilePath string `json:"file_path" jsonschema:"description=The absolute path to the file to read"`
-	Offset   int    `json:"offset,omitempty" jsonschema:"description=The line number to start reading from. Only provide if the file is too large to read at once"` //nolint:lll
-	Limit    int    `json:"limit,omitempty" jsonschema:"description=The number of lines to read. Only provide if the file is too large to read at once"`            //nolint:lll
+	Offset   int    `json:"offset,omitempty" jsonschema:"description=The number of lines to skip before reading. Only provide if the file is too large to read at once"` //nolint:lll
+	Limit    int    `json:"limit,omitempty" jsonschema:"description=The number of lines to read. Only provide if the file is too large to read at once"`                 //nolint:lll
 }
 
 // ReadOutput was the output schema for the read tool.
@@ -108,13 +108,9 @@ func (r *ReadTool) read(_ context.Context, input *ReadInput) (string, error) {
 		return "", err
 	}
 
-	info, err := os.Stat(resolvedPath)
+	info, err := statRegular(resolvedPath)
 	if err != nil {
 		return "", err
-	}
-
-	if info.IsDir() {
-		return "", fmt.Errorf("%s is a directory", resolvedPath)
 	}
 
 	// The size cap guards memory for a whole-file read: a page of a larger
@@ -158,6 +154,10 @@ func (r *ReadTool) readLines(rd *bufio.Reader, offset, limit int) (string, error
 	for i := 0; i < offset+limit; i++ {
 		line, err := readLine(rd)
 		if errors.Is(err, io.EOF) {
+			if offset > 0 && i <= offset {
+				return "", fmt.Errorf("%w: offset is %d and the file has %d lines", ErrOffsetPastEnd, offset, i)
+			}
+
 			break
 		}
 

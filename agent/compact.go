@@ -297,7 +297,12 @@ func (c *SummaryCompactor) summarize(ctx context.Context, previous string, older
 		return "", &CompactionError{Err: ErrIncompleteStream}
 	}
 
-	return res.Message.TextContent(), nil
+	text, err := summary.Text(res)
+	if err != nil {
+		return "", &CompactionError{Err: err}
+	}
+
+	return text, nil
 }
 
 // prompt builds the request that updates previous, the summary of an earlier

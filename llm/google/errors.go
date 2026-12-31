@@ -17,6 +17,8 @@ package google
 import (
 	"errors"
 	"fmt"
+
+	"github.com/henomis/phero/v2/llm"
 )
 
 // ErrToolMessageMissingToolCallID is returned when a tool message has no
@@ -95,8 +97,10 @@ func (e *InvalidImageError) Unwrap() error {
 	return e.Err
 }
 
-// NoContentError is returned when Gemini answers without any content, for
-// instance when the prompt or the answer was blocked.
+// NoContentError is returned when Gemini answers without any content because
+// it blocked the prompt or failed. An answer that is empty because the model
+// stopped, hit the output limit or was refused is a normal result, whose
+// FinishReason says so.
 type NoContentError struct {
 	// FinishReason is why the candidate stopped, when there was one.
 	FinishReason string
@@ -115,8 +119,14 @@ func (e *NoContentError) Error() string {
 	}
 }
 
-// IncompleteStreamError is returned when a streamed response ends before any
-// part arrived, leaving no message to return.
+// Is reports true for llm.ErrGuardrailBlocked when Gemini blocked the prompt,
+// so callers can tell a refused prompt from a failed call.
+func (e *NoContentError) Is(target error) bool {
+	return target == llm.ErrGuardrailBlocked && e.BlockReason != ""
+}
+
+// IncompleteStreamError is returned when a streamed response ends without a
+// finish reason: the connection broke off, and the message is not complete.
 type IncompleteStreamError struct{}
 
 func (e *IncompleteStreamError) Error() string {

@@ -5,6 +5,7 @@ go 1.26.4
 require (
 	github.com/a2aproject/a2a-go/v2 v2.0.1
 	github.com/anthropics/anthropic-sdk-go v1.26.0
+	github.com/coder/acp-go-sdk v0.20.0
 	github.com/go-openapi/strfmt v0.23.0
 	github.com/google/uuid v1.6.0
 	github.com/invopop/jsonschema v0.13.0
