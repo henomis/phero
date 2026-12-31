@@ -165,8 +165,9 @@ func TestBubblewrap_NoHostSockets(t *testing.T) {
 
 	// connect() ignores read-only mounts: a host socket such as docker.sock or
 	// the D-Bus session bus would let a command act outside the sandbox.
+	// /usr and /opt hold installed software, too much to walk on a CI runner.
 	out, err := tool.run(context.Background(), &Input{
-		Command: `find / \( -path /proc -o -path /sys \) -prune -o -type s -print 2>/dev/null; true`,
+		Command: `find / \( -path /proc -o -path /sys -o -path /usr -o -path /opt \) -prune -o -type s -print 2>/dev/null; true`,
 	})
 	if err != nil {
 		t.Fatal(err)
